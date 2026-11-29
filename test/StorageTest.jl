@@ -1,6 +1,8 @@
 using HealthLLM
 using HealthLLM.Storage: LocalVectorStore, PgVectorStore, FaissVectorStore,
-    Hit, add!, search, retrieve, save, load, _pg_score
+    Hit, add!, search, retrieve, save, load, _pg_score,
+    RAGContext, build_rag_context, retrieve_with_context
+using HealthLLM.Ingestion: Chunk
 using HealthLLM.Database: _pg_metric_op, _check_identifier, _pg_create_sql, _pg_search_sql
 
 @testset "Storage" begin
@@ -133,5 +135,27 @@ using HealthLLM.Database: _pg_metric_op, _check_identifier, _pg_create_sql, _pg_
         # Faiss.jl is an optional dependency not loaded in the test env.
         @test !isdefined(Main, :Faiss)
         @test_throws ArgumentError FaissVectorStore(768)
+    end
+
+    @testset "RAGContext metadata-aware retrieval" begin
+        chunks = [
+            Chunk("## person\nperson_id, year_of_birth", Dict{Symbol,Any}(:source => "OMOP", :heading => "person")),
+            Chunk("## condition_occurrence\ncondition_concept_id", Dict{Symbol,Any}(:source => "OMOP", :heading => "condition_occurrence")),
+        ]
+        E = Float32[1 0; 0 1]
+        ctx = build_rag_context(chunks, E)
+        @test ctx isa RAGContext
+        @test length(ctx.store) == 2
+
+        stub(text, model; provider=:ollama, kwargs...) = reshape(Float32[1, 0], :, 1)
+        hits = retrieve_with_context(ctx, "person birth year", 1; embedder=stub)
+        @test length(hits) == 1
+        @test hits[1].text == chunks[1].text
+        @test hits[1].metadata[:heading] == "person"
+        @test hits[1].score ≈ 1.0f0
+
+        # Chunks without .metadata fall back to an empty Dict
+        bare = build_rag_context([(; text="bare chunk")], reshape(Float32[1, 0], 2, 1))
+        @test retrieve_with_context(bare, "q", 1; embedder=stub)[1].metadata == Dict{Symbol,Any}()
     end
 end

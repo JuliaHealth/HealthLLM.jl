@@ -29,7 +29,8 @@ using ..Embeddings: cosine_similarity, embed, DEFAULT_EMBEDDING_MODEL
 using ..Utils: require_main_module, check_dims, check_k
 
 export AbstractVectorStore, LocalVectorStore, PgVectorStore, FaissVectorStore,
-    Hit, add!, search, retrieve, save, load
+    Hit, add!, search, retrieve, save, load,
+    RAGContext, build_rag_context, retrieve_with_context
 
 """
     AbstractVectorStore
@@ -383,6 +384,54 @@ function search(store::FaissVectorStore, query::AbstractVector, k::Integer=5)
         push!(hits, Hit(idx, store.chunks[idx], score))
     end
     return hits
+end
+
+# ---------------------------------------------------------------------------
+# RAGContext — metadata-aware retrieval wrapper
+# ---------------------------------------------------------------------------
+
+"""
+    RAGContext
+
+A `LocalVectorStore` bundled with the original chunk metadata, so retrieval
+returns hits that carry provenance (source, URL, heading) for grounded prompt
+construction via [`build_prompt`](@ref HealthLLM.Prompt.build_prompt).
+
+Build one with [`build_rag_context`](@ref) from chunked documents, then query it
+with [`retrieve_with_context`](@ref).
+"""
+struct RAGContext
+    store::LocalVectorStore
+    chunks::Vector{Any}      # the Chunk objects, indexed in store insertion order
+end
+
+"""
+    build_rag_context(chunks, embeddings) -> RAGContext
+
+Wrap pre-computed `embeddings` (a `dim × n` matrix) and their corresponding
+`chunks` (any objects with `.text` for the stored string) into a [`RAGContext`](@ref).
+"""
+function build_rag_context(chunks::AbstractVector, embeddings::AbstractMatrix)
+    texts = [String(c.text) for c in chunks]
+    store = LocalVectorStore(size(embeddings, 1))
+    add!(store, embeddings, texts)
+    return RAGContext(store, collect(Any, chunks))
+end
+
+"""
+    retrieve_with_context(ctx::RAGContext, query, k=6; kwargs...) -> Vector{NamedTuple}
+
+Retrieve the `k` nearest chunks from `ctx`, returning named tuples with `.text`,
+`.metadata`, and `.score` — the shape [`build_prompt`](@ref HealthLLM.Prompt.build_prompt)
+and [`format_context`](@ref HealthLLM.Prompt.format_context) accept, with full provenance.
+"""
+function retrieve_with_context(ctx::RAGContext, query::AbstractString, k::Integer=6; kwargs...)
+    hits = retrieve(ctx.store, query, k; kwargs...)
+    return [let c = ctx.chunks[h.index]
+        (; text=c.text,
+           metadata=hasproperty(c, :metadata) ? c.metadata : Dict{Symbol,Any}(),
+           score=h.score)
+    end for h in hits if 1 <= h.index <= length(ctx.chunks)]
 end
 
 end
