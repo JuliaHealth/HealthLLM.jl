@@ -1,5 +1,6 @@
 using HealthLLM
-using HealthLLM.Database: validate_embeddings_inputs
+using HealthLLM.Database: validate_embeddings_inputs, store_embeddings_pgvector,
+    search_embeddings_pgvector
 
 @testset "Database" begin
     @testset "_vector_to_pgarray" begin
@@ -39,8 +40,6 @@ function HealthLLM.Database._pg_execute(conn::_RecordingConn, sql::AbstractStrin
 end
 
 @testset "pgvector via _pg_execute" begin
-    using HealthLLM: store_embeddings_pgvector, search_embeddings_pgvector
-
     conn = _RecordingConn()
     @test store_embeddings_pgvector(conn, Float32[1 0; 0 1], ["a", "b"], 2; table="t") === nothing
     stmts = first.(conn.log)
@@ -70,8 +69,11 @@ end
 
 @testset "LibPQ extension" begin
     @test Base.get_extension(HealthLLM, :HealthLLMLibPQExt) === nothing
-    @eval using LibPQ
-    ext = Base.get_extension(HealthLLM, :HealthLLMLibPQExt)
-    @test ext !== nothing
-    @test hasmethod(HealthLLM.Database._pg_execute, Tuple{LibPQ.Connection,String,Tuple})
+    # Load LibPQ by package id rather than `using`, so no new global binding is
+    # needed in this world (Julia 1.12 partitions bindings by world age).
+    libpq = Base.require(Base.PkgId(Base.UUID("194296ae-ab2e-5f79-8cd4-7183a0a5a0d1"), "LibPQ"))
+    @test Base.get_extension(HealthLLM, :HealthLLMLibPQExt) !== nothing
+    @test Base.invokelatest() do
+        hasmethod(HealthLLM.Database._pg_execute, Tuple{getglobal(libpq, :Connection),String,Tuple})
+    end
 end
