@@ -1,9 +1,17 @@
 module Database
 
-using LibPQ
 using ..Utils: check_dims, check_k
 
 export store_embeddings_pgvector, search_embeddings_pgvector, validate_embeddings_inputs
+
+# Every PostgreSQL call goes through `_pg_execute`, so LibPQ can stay an
+# optional dependency: `ext/HealthLLMLibPQExt.jl` adds the method for
+# `LibPQ.Connection` when the session loads LibPQ. Anything else lands here.
+function _pg_execute(conn, sql::AbstractString, params=())
+    throw(ArgumentError(
+        "pgvector storage needs a LibPQ connection: install LibPQ.jl, run `using LibPQ`, " *
+        "and pass a `LibPQ.Connection` (got $(typeof(conn)))."))
+end
 
 function _vector_to_pgarray(v::AbstractVector{T}) where T<:Real
     string("[", join(v, ","), "]")
@@ -83,7 +91,8 @@ end
 Create an `embeddings` table in PostgreSQL with pgvector extension and insert all chunk embeddings in a transaction.
 
 # Arguments
-- `conn::LibPQ.Connection`: A connection to the PostgreSQL database.
+- `conn::LibPQ.Connection`: A connection to the PostgreSQL database. LibPQ is an
+  optional dependency: run `using LibPQ` to enable pgvector storage.
 - `embeddings::AbstractMatrix`: Matrix where rows are embedding dimensions and columns are chunks.
 - `chunks::AbstractVector`: Vector of text chunks to store with their embeddings.
 - `embedding_dimension::Int`: Dimension of the embedding vectors.
@@ -101,7 +110,7 @@ store_embeddings_pgvector(conn, embeddings, chunks, 384)
 ```
 """
 function store_embeddings_pgvector(
-    conn::LibPQ.Connection,
+    conn,
     embeddings::AbstractMatrix,
     chunks::AbstractVector,
     embedding_dimension::Int;
@@ -109,22 +118,22 @@ function store_embeddings_pgvector(
 )
     validate_embeddings_inputs(embeddings, chunks, embedding_dimension)
 
-    LibPQ.execute(conn, _pg_create_sql(table, embedding_dimension))
+    _pg_execute(conn, _pg_create_sql(table, embedding_dimension))
 
     dense_embeddings = Matrix{Float64}(embeddings)
     chunk_text = String.(chunks)
     insert_sql = "INSERT INTO $(_check_identifier(table)) (chunk, embedding) VALUES (\$1, \$2)"
 
-    LibPQ.execute(conn, "BEGIN")
+    _pg_execute(conn, "BEGIN")
     try
         for i in axes(dense_embeddings, 2)
             chunk = chunk_text[i]
             embedding = _vector_to_pgarray(@view dense_embeddings[:, i])
-            LibPQ.execute(conn, insert_sql, (chunk, embedding))
+            _pg_execute(conn, insert_sql, (chunk, embedding))
         end
-        LibPQ.execute(conn, "COMMIT")
+        _pg_execute(conn, "COMMIT")
     catch
-        LibPQ.execute(conn, "ROLLBACK")
+        _pg_execute(conn, "ROLLBACK")
         rethrow()
     end
 
@@ -149,7 +158,7 @@ end
 ```
 """
 function search_embeddings_pgvector(
-    conn::LibPQ.Connection,
+    conn,
     query::AbstractVector,
     k::Integer;
     table::AbstractString="embeddings",
@@ -157,7 +166,7 @@ function search_embeddings_pgvector(
 )
     check_k(k)
     qvec = _vector_to_pgarray(Vector{Float64}(query))
-    res = LibPQ.execute(conn, _pg_search_sql(table, metric), (qvec, k))
+    res = _pg_execute(conn, _pg_search_sql(table, metric), (qvec, k))
     return [(; id=row.id, chunk=row.chunk, distance=row.distance) for row in res]
 end
 

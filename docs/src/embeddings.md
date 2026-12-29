@@ -209,7 +209,7 @@ changing surrounding code:
 | Store                    | Backing                          | Requirement                    |
 |--------------------------|----------------------------------|--------------------------------|
 | [`LocalVectorStore`](@ref) | in-memory matrix + `Serialization` | none — built in              |
-| [`PgVectorStore`](@ref)    | PostgreSQL + `pgvector`          | `LibPQ` and a running server   |
+| [`PgVectorStore`](@ref)    | PostgreSQL + `pgvector`          | `using LibPQ` and a server     |
 | [`FaissVectorStore`](@ref) | a FAISS index                    | `Faiss.jl` loaded in `Main`    |
 
 The common operations are [`add!`](@ref), [`search`](@ref), `length`, and — where
@@ -265,8 +265,9 @@ hits = search_embeddings_pgvector(conn, embed("count patients"), 5; table = "omo
 
 !!! note "pgvector prerequisites"
     The target database must have the `vector` extension installed
-    (`CREATE EXTENSION IF NOT EXISTS vector;`) and `LibPQ` available in the
-    environment.
+    (`CREATE EXTENSION IF NOT EXISTS vector;`). LibPQ is an optional dependency of
+    HealthLLM: add it to your environment and run `using LibPQ` to enable the
+    pgvector functions.
 
 ### FAISS
 
