@@ -1,7 +1,7 @@
 name = "HealthLLM"
 uuid = "1de6b779-c1fb-4125-b891-fad447459241"
 version = "0.1.0"
-authors = ["ParamThakkar123 <paramthakkar864@gmail.com> and TheCedarPrince <jacobszelko@gmail.com>"]
+authors = ["ParamThakkar123 <paramthakkar864@gmail.com>", "TheCedarPrince <jacobszelko@gmail.com>"]
 
 [deps]
 HTTP = "cd3eb016-35fb-5094-929b-558a96fad6f3"
