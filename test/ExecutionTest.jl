@@ -1,5 +1,8 @@
 using HealthLLM.Execution: extract_funsql, generate_funsql, FunSQLGeneration,
-    sanity_check_funsql, FunSQLCheck
+    sanity_check_funsql, FunSQLCheck, rag_pipeline, rag_query
+using HealthLLM.Ingestion: SourceDocument, load_grounding_docs
+using HealthLLM.Storage: RAGContext
+using HealthLLM.Prompt: FUNSQL_SYSTEM_PROMPT
 using FunSQL
 
 # A tiny OMOP-flavoured catalog to render/validate against.
@@ -135,5 +138,45 @@ const _CATALOG = FunSQL.SQLCatalog(
     @testset "sanity_check_funsql on a FunSQLGeneration" begin
         gen = FunSQLGeneration("From(:person) |> Select(Get.person_id)", "raw")
         @test sanity_check_funsql(gen; catalog=_CATALOG).ok
+    end
+
+    @testset "rag_pipeline and rag_query end-to-end" begin
+        # Deterministic keyword-based embedder (3 dims: person, condition, funsql)
+        function stub_embed(texts::AbstractVector{<:AbstractString}, model; provider=:ollama, kwargs...)
+            M = zeros(Float32, 3, length(texts))
+            for (j, t) in enumerate(texts)
+                low = lowercase(t)
+                M[1, j] = occursin("person", low) || occursin("year_of_birth", low) ? 1.0f0 : 0.1f0
+                M[2, j] = occursin("condition", low) ? 1.0f0 : 0.1f0
+                M[3, j] = occursin("funsql", low) || occursin("from(", low) ? 1.0f0 : 0.1f0
+            end
+            return M
+        end
+        stub_embed(text::AbstractString, model; kwargs...) = stub_embed([text], model; kwargs...)
+
+        docs = load_grounding_docs()
+        ctx = rag_pipeline(docs; embedder=stub_embed)
+        @test ctx isa RAGContext
+        @test length(ctx.store) > 3
+
+        fake_gen = (prompt; model, schema=nothing, kwargs...) ->
+            "```julia\nFrom(:person) |> Group() |> Select(:n => Agg.count())\n```"
+
+        res = rag_query(ctx, "How many persons are in the person table?";
+            model="fake", k=3, catalog=_CATALOG, embedder=stub_embed, generator=fake_gen)
+        @test length(res.hits) == 3
+        @test res.prompt.system == FUNSQL_SYSTEM_PROMPT
+        @test occursin("person", res.prompt.user)
+        @test occursin("› person", res.prompt.user)     # provenance rendered with heading
+        @test occursin("omop_cdm_schema", res.prompt.user)
+        @test res.gen.funsql == "From(:person) |> Group() |> Select(:n => Agg.count())"
+        @test res.check !== nothing && res.check.ok && res.check.rendered
+
+        res_unchecked = rag_query(ctx, "Count persons";
+            model="fake", k=2, check=false, embedder=stub_embed, generator=fake_gen)
+        @test res_unchecked.check === nothing
+
+        @test_throws ArgumentError rag_pipeline(SourceDocument[]; embedder=stub_embed)
+        @test_throws ArgumentError rag_pipeline([SourceDocument("empty", "", "", "   ")]; embedder=stub_embed)
     end
 end

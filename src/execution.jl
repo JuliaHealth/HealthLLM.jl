@@ -37,10 +37,14 @@ module Execution
 
 import PromptingTools
 using ..Prompt: build_prompt, PromptTemplate, DEFAULT_FUNSQL_TEMPLATE
+using ..Storage: RAGContext, retrieve_with_context, build_rag_context
+using ..Embeddings: embed, DEFAULT_EMBEDDING_MODEL
+using ..Ingestion: SourceDocument, chunk_document
 using ..Utils: require_main_module
 
 export extract_funsql, generate_funsql, FunSQLGeneration,
-    sanity_check_funsql, FunSQLCheck
+    sanity_check_funsql, FunSQLCheck,
+    rag_pipeline, rag_query
 
 # ---------------------------------------------------------------------------
 # Generation
@@ -305,5 +309,86 @@ sanity_check_funsql(gen::FunSQLGeneration; kwargs...) =
     sanity_check_funsql(gen.funsql; kwargs...)
 
 _errmsg(err) = first(sprint(showerror, err), 500)
+
+# ---------------------------------------------------------------------------
+# End-to-end RAG pipeline
+# ---------------------------------------------------------------------------
+
+"""
+    rag_pipeline(docs; embedding_model=DEFAULT_EMBEDDING_MODEL, provider=:ollama,
+                 embedder=embed) -> RAGContext
+
+Build a [`RAGContext`](@ref HealthLLM.Storage.RAGContext) from a vector of
+[`SourceDocument`](@ref HealthLLM.Ingestion.SourceDocument)s: chunk each document
+with [`chunk_document`](@ref HealthLLM.Ingestion.chunk_document), embed the texts,
+and return a queryable context.
+
+Pass `docs` from [`load_grounding_docs`](@ref HealthLLM.Ingestion.load_grounding_docs),
+[`ingest`](@ref HealthLLM.Ingestion.ingest), or any manually constructed documents.
+
+# Example
+
+```julia
+docs = load_grounding_docs()
+ctx = rag_pipeline(docs; embedding_model="nomic-embed-text")
+result = rag_query(ctx, "How do I count patients in OMOP?"; model="llama3.2")
+```
+"""
+function rag_pipeline(docs::AbstractVector{<:SourceDocument};
+    embedding_model::AbstractString=DEFAULT_EMBEDDING_MODEL,
+    provider::Symbol=:ollama, embedder=embed)
+    isempty(docs) && throw(ArgumentError("No documents to index."))
+    chunks = reduce(vcat, chunk_document.(docs))
+    isempty(chunks) && throw(ArgumentError("Documents produced no chunks."))
+    texts = [c.text for c in chunks]
+    E = embedder(texts, embedding_model; provider=provider)
+    return build_rag_context(chunks, E)
+end
+
+"""
+    rag_query(ctx, question; model=PromptingTools.MODEL_CHAT, k=6,
+              template=DEFAULT_FUNSQL_TEMPLATE, catalog=nothing,
+              embedding_model=DEFAULT_EMBEDDING_MODEL, provider=:ollama,
+              embedder=embed, check=true, kwargs...) -> NamedTuple
+
+Run one retrieval-augmented query against a [`RAGContext`](@ref HealthLLM.Storage.RAGContext):
+retrieve `k` chunks, build a grounded prompt, generate a FunSQL query, and
+optionally sanity-check it against `catalog`.
+
+Returns `(; gen, hits, prompt, check)` — the [`FunSQLGeneration`](@ref), the
+retrieved hits, the prompt, and the [`FunSQLCheck`](@ref) (or `nothing` when
+`check=false` or FunSQL is not loaded).
+
+# Example
+
+```julia
+docs = load_grounding_docs()
+ctx = rag_pipeline(docs)
+result = rag_query(ctx, "Count patients by gender"; model="llama3.2")
+println(result.gen.funsql)
+```
+"""
+function rag_query(ctx::RAGContext, question::AbstractString;
+    model::AbstractString=PromptingTools.MODEL_CHAT,
+    k::Integer=6,
+    template::PromptTemplate=DEFAULT_FUNSQL_TEMPLATE,
+    catalog=nothing,
+    embedding_model::AbstractString=DEFAULT_EMBEDDING_MODEL,
+    provider::Symbol=:ollama,
+    embedder=embed,
+    check::Bool=true,
+    kwargs...)
+
+    hits = retrieve_with_context(ctx, question, k;
+        model=embedding_model, provider=provider, embedder=embedder)
+    prompt = build_prompt(question, hits; template=template)
+    gen = generate_funsql(prompt; model=model, kwargs...)
+
+    chk = nothing
+    if check && isdefined(Main, :FunSQL)
+        chk = sanity_check_funsql(gen; catalog=catalog)
+    end
+    return (; gen, hits, prompt, check=chk)
+end
 
 end

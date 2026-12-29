@@ -7,12 +7,12 @@ using RAGTools
 include("huggingface.jl")
 include("utils.jl")
 include("database.jl")
+include("ingestion.jl")
 include("embeddings.jl")
 include("storage.jl")
 include("prompt.jl")
 include("execution.jl")
 include("query.jl")
-include("ingestion.jl")
 include("evaluation.jl")
 
 """
@@ -24,8 +24,8 @@ declared in exactly one place — the `export` list of the module that defines i
 Adding a name to that list is all it takes to publish it; there is no second
 mirrored list here to fall out of sync.
 """
-const PUBLIC_MODULES = (HuggingFace, Utils, Database, Embeddings, Storage, Prompt,
-    Execution, Query, Ingestion, Evaluation)
+const PUBLIC_MODULES = (HuggingFace, Utils, Database, Ingestion, Embeddings, Storage, Prompt,
+    Execution, Query, Evaluation)
 
 # Explicit `import` rather than `using`, because an explicit import takes
 # precedence over names a `using` brings in: `Storage.retrieve` has to win over
