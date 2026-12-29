@@ -8,7 +8,7 @@ same way regardless of where they live:
 | Backend                | Where vectors live               | Extra requirement          |
 |------------------------|----------------------------------|----------------------------|
 | [`LocalVectorStore`](@ref) | in-memory, `Serialization` to disk | none (built-in)         |
-| [`PgVectorStore`](@ref)    | PostgreSQL + pgvector          | `LibPQ` + a live server    |
+| [`PgVectorStore`](@ref)    | PostgreSQL + pgvector          | `using LibPQ` + a server   |
 | [`FaissVectorStore`](@ref) | a FAISS index                  | `Faiss.jl` loaded in `Main`|
 
 ## Interface
