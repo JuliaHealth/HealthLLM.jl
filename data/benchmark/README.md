@@ -55,7 +55,11 @@ julia --project=scripts/benchmark scripts/benchmark/curate_tasks.jl \
 ```
 
 Run curation on its own. Concurrent DuckDB workloads on the same machine can push
-large queries into out-of-memory failures and change which tasks are kept.
+large queries into out-of-memory failures. If any gold query fails or times out,
+`curate_tasks.jl` stops without writing, since every source record is verified and
+the failure points at the environment. When less RAM is free than DuckDB's default
+limit (80% of physical memory) assumes, cap it so large queries spill to disk:
+`DUCKDB_MEMORY_LIMIT=3GB julia --project=scripts/benchmark ...`.
 
 ### Dropped records (20)
 

@@ -44,6 +44,7 @@ function main(src, dbpath, out; timeout=60)
               isempty(gold.rows) ? "gold SQL returned no rows" : "kept"
         status[why] = get(status, why, 0) + 1
         println(lpad(i, 3), "  ", rpad(why, 26), round(time() - t0; digits=1), "s  ", first(question, 60))
+        gold isa Exception && println("     ", first(sprint(showerror, gold), 300))
         why == "kept" || continue
 
         funsql = strip(string(get(rec, :response, "")))
@@ -68,11 +69,20 @@ function main(src, dbpath, out; timeout=60)
             verified ? funsql : "", strip(string(get(rec, :description, "")))))
     end
 
-    save_tasks(out, kept)
-    println("\n", length(records), " source records -> ", length(kept), " tasks written to ", out)
+    println()
     for (k, v) in sort(collect(status); by=last, rev=true)
         println("  ", rpad(k, 28), v)
     end
+    # Every source record was verified when it was written, so a gold query that
+    # errors or times out points at the environment (most often DuckDB running
+    # out of memory), not the record. Keep the existing task file in that case.
+    broken = get(status, "gold SQL failed on DuckDB", 0) + get(status, "gold SQL timed out", 0)
+    if broken > 0 && get(ENV, "CURATE_ALLOW_FAILURES", "") != "1"
+        error("$broken gold queries failed or timed out; $out was not written. Rerun with " *
+              "nothing else using DuckDB, or set CURATE_ALLOW_FAILURES=1 to drop them.")
+    end
+    save_tasks(out, kept)
+    println("\n", length(records), " source records -> ", length(kept), " tasks written to ", out)
     println("  tiers: ", join(("$t=$(count(x -> x.tier === t, kept))" for t in TIERS), ", "))
     println("  gold FunSQL verified against gold SQL: ", funsql_ok, "/", length(kept))
 end
