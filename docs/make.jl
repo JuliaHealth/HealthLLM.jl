@@ -5,7 +5,7 @@ DocMeta.setdocmeta!(HealthLLM, :DocTestSetup, :(using HealthLLM); recursive=true
 
 makedocs(;
     modules=[HealthLLM],
-    authors="ParamThakkar123 <paramthakkar864@gmail.com> and TheCedarPrince <jacobszelko@gmail.com>",
+    authors="ParamThakkar123, TheCedarPrince and contributors",
     sitename="HealthLLM.jl",
     format=Documenter.HTML(;
         canonical="https://JuliaHealth.github.io/HealthLLM.jl",
