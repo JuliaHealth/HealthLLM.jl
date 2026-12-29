@@ -32,6 +32,11 @@ function open_omop_duckdb(path::AbstractString; source_schema::AbstractString="d
     # the full patient table fail with "Out of Memory". Give it a temp directory.
     DBInterface.execute(conn, "SET temp_directory = '$(replace(mktempdir(), '\\' => '/'))'")
     DBInterface.execute(conn, "SET preserve_insertion_order = false")
+    # DuckDB defaults to 80% of physical RAM. On a machine where less than that
+    # is free, allocations fail outright instead of spilling, so allow a cap
+    # (e.g. DUCKDB_MEMORY_LIMIT=3GB).
+    limit = get(ENV, "DUCKDB_MEMORY_LIMIT", "")
+    isempty(limit) || DBInterface.execute(conn, "SET memory_limit = '$(replace(limit, "'" => ""))'")
     DBInterface.execute(conn, "ATTACH '$(replace(path, "'" => "''"))' AS omop_src (READ_ONLY)")
     DBInterface.execute(conn, "CREATE SCHEMA cdm")
     tables = DataFrame(DBInterface.execute(conn, """
